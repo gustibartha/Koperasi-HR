@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { leaves, employees } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "crypto";
+import { isHoliday } from "@/lib/holidays";
 import { SICK_TYPES, IMPORTANT_TYPES, DINAS_TYPES } from "@/lib/leave-constants";
 
 export async function requestLeave(
@@ -76,6 +77,18 @@ function dayCount(start: Date, end: Date) {
   return Math.max(1, Math.floor(ms / 86400000) + 1);
 }
 
+// Working days in the range: weekends and national holidays don't use up the
+// annual leave quota.
+function workingDayCount(start: Date, end: Date) {
+  let count = 0;
+  for (let t = new Date(start).getTime(); t <= new Date(end).getTime(); t += 86400000) {
+    const d = new Date(t);
+    const dow = d.getUTCDay();
+    if (dow !== 0 && dow !== 6 && !isHoliday(d.toISOString().split("T")[0])) count++;
+  }
+  return count;
+}
+
 /**
  * Computes leave balances per employee from APPROVED (disetujui) leaves.
  * Returns a map keyed by employeeId.
@@ -111,7 +124,7 @@ export async function getLeaveBalances(companyId?: string) {
         balances[r.employeeId].dinasDays += days;
       } else if (type === "annual") {
         // Only explicit annual-leave (Cuti Tahunan) usage reduces the quota.
-        balances[r.employeeId].annualUsed += days;
+        balances[r.employeeId].annualUsed += workingDayCount(r.startDate, r.endDate);
       }
       // Any other/unrecognized izin type is approved leave (excused absence,
       // handled separately for payroll/alpha purposes) but must NOT reduce
